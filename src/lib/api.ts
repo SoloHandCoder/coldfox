@@ -43,6 +43,7 @@ export interface Settings {
 
 export interface Login { id: number; origin: string; username: string; used_at: number; }
 export interface PasswordOffer { id: string; origin: string; username: string; update: boolean; }
+export interface FillOffer { tab: string; origin: string; logins: { id: number; username: string }[]; }
 export type DownloadState = "in_progress" | "completed" | "interrupted" | "cancelled";
 export interface DownloadItem {
   id: string; url: string; file_name: string; path: string; received: number; total: number | null;
@@ -84,6 +85,7 @@ export const api = {
   tabAdopt: (id: string, index: number) => invoke("tab_adopt", { id, index }),
   tabDetach: (id: string, x: number, y: number) => invoke("tab_detach", { id, x, y }),
   passwordOfferAnswer: (id: string, save: boolean) => invoke("password_offer_answer", { id, save }),
+  passwordFill: (tab: string, id: number) => invoke("password_fill", { tab, id }),
   passwordsList: () => invoke<Login[]>("passwords_list"),
   passwordReveal: (id: number) => invoke<string>("password_reveal", { id }),
   passwordUpdate: (id: number, username: string, password: string | null) => invoke("password_update", { id, username, password }),

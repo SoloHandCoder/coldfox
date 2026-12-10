@@ -47,7 +47,10 @@ pub fn open_window_with(app: &AppHandle, private: bool, session: Option<SessionW
         ui_label(&label),
         WebviewUrl::App(std::path::PathBuf::new()),
     )
-    .auto_resize();
+    .auto_resize()
+    // Otherwise WebView2's own file-drop handling swallows the tab strip's
+    // HTML drag and drop on Windows.
+    .disable_drag_drop_handler();
     // Debug builds only: lets tests drive the interface over the DevTools protocol.
     #[cfg(debug_assertions)]
     let ui = match std::env::var("COLDFOX_UI_DEBUG_PORT") {
@@ -58,8 +61,14 @@ pub fn open_window_with(app: &AppHandle, private: bool, session: Option<SessionW
 
     let adopted = adopt.and_then(|a| state.reg().transfer_tab(&a.tab, &label, 0).ok());
     if let Some(outcome) = adopted {
-        if let crate::tabs::registry::TransferOutcome::SourceKeeps(from) = outcome {
-            layout(app, &from);
+        match outcome {
+            crate::tabs::registry::TransferOutcome::SourceKeeps(from) => layout(app, &from),
+            // Its last tab left (e.g. another tab closed during the drag).
+            crate::tabs::registry::TransferOutcome::SourceEmpty(from) => {
+                if let Some(w) = app.get_window(&from) {
+                    let _ = w.close();
+                }
+            }
         }
     } else { match session.filter(|s| !s.tabs.is_empty()) {
         Some(s) => {

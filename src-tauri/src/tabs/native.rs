@@ -94,16 +94,22 @@ pub fn create(app: &AppHandle, window: &str, id: &str, url: &str, popup: Option<
                     let _ = p.deferral.Complete();
                 }
             };
+            // The tab may have been closed, or dragged to another window,
+            // while its page was being created.
+            let now_in = app.state::<AppState>().reg().get(&id).map(|t| t.window.clone());
             let (Ok(()), Some(controller)) = (hr, controller) else {
                 finish_popup(&popup);
+                // Its first window closed under it: try once more in the new one.
+                if let Some(w) = now_in.filter(|w| *w != window) {
+                    crate::tabs::webviews::layout(&app, &w);
+                }
                 return Ok(());
             };
-            // The tab may have been closed while its page was being created.
-            if app.state::<AppState>().reg().get(&id).is_none() {
+            let Some(now_in) = now_in else {
                 let _ = controller.Close();
                 finish_popup(&popup);
                 return Ok(());
-            }
+            };
             let _ = controller.SetIsVisible(false);
             let core = controller.CoreWebView2()?;
             let settings = app.state::<AppState>().db.settings().unwrap_or_default();
@@ -140,7 +146,11 @@ pub fn create(app: &AppHandle, window: &str, id: &str, url: &str, popup: Option<
                     })),
                 );
             }
-            crate::tabs::webviews::layout(&app, &window);
+            // `place` moves the page under this window if the tab moved.
+            crate::tabs::webviews::layout(&app, &now_in);
+            if now_in != window {
+                crate::tabs::webviews::layout(&app, &window);
+            }
             Ok(())
         }));
         if private {

@@ -57,6 +57,7 @@ impl Db {
 
     pub fn clear_downloads(&self) -> Result<()> {
         self.conn().execute("DELETE FROM downloads", [])?;
+        self.flush_log();
         Ok(())
     }
 }

@@ -3,7 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import "./theme.css";
   import "./pages/page.css";
-  import { api, type Bookmark, type PasswordOffer, type Settings, type TabsChanged, type UpdateInfo } from "./api";
+  import { api, type Bookmark, type FillOffer, type PasswordOffer, type Settings, type TabsChanged, type UpdateInfo } from "./api";
   import { startDownloads } from "./downloads.svelte";
   import NoticeBar from "./components/NoticeBar.svelte";
   import Passwords from "./pages/Passwords.svelte";
@@ -28,6 +28,9 @@
   let overlay = $state(false);
   let offer: PasswordOffer | null = $state(null);
   let update: UpdateInfo | null = $state(null);
+  let fillOffer = $state<FillOffer | null>(null);
+  // Only offered for the tab that asked, while it is the one showing.
+  const fill = $derived(fillOffer && fillOffer.tab === tabsState.active ? fillOffer : null);
 
   const tab = $derived(activeTab());
   const bookmarked = $derived(!!tab && bookmarks.some((b) => b.url === tab.url));
@@ -105,6 +108,7 @@
       listen("bookmarks:changed", loadBookmarks),
       listen<PasswordOffer>("password:offer", (e) => (offer = e.payload)),
       listen<UpdateInfo>("update:available", (e) => (update = e.payload)),
+      listen<FillOffer>("password:fill-offer", (e) => (fillOffer = e.payload)),
     ]);
     startDownloads();
     api.tabsList().then(applyTabs);
@@ -124,6 +128,7 @@
   $effect(() => {
     void settings?.show_bookmarks_bar;
     void offer;
+    void fill;
     void update;
     queueMicrotask(reportBounds);
   });
@@ -134,7 +139,12 @@
 <div class="app">
   <TitleBar />
   <Toolbar bind:this={toolbar} {bookmarked} onToggleBookmark={toggleBookmark} onOverlay={setOverlay} />
-  <NoticeBar {offer} {update} onDone={(which) => (which === "offer" ? (offer = null) : (update = null))} />
+  <NoticeBar
+    {offer}
+    {fill}
+    {update}
+    onDone={(which) => (which === "offer" ? (offer = null) : which === "fill" ? (fillOffer = null) : (update = null))}
+  />
   {#if settings?.show_bookmarks_bar}
     <BookmarksBar {bookmarks} />
   {/if}

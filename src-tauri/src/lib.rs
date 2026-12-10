@@ -89,6 +89,7 @@ pub fn run() {
             settings_get,
             settings_set,
             passwords::password_offer_answer,
+            passwords::password_fill,
             passwords::passwords_list,
             passwords::password_reveal,
             passwords::password_update,

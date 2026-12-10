@@ -153,13 +153,11 @@ pub fn attach(app: &AppHandle, controller: &ICoreWebView2Controller, core: &ICor
         if normal {
             let (a, t) = (app.clone(), id.clone());
             let _ = core.add_WebMessageReceived(
-                &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
-                    let (Some(c), Some(args)) = (sender, args) else { return Ok(()) };
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
                     let source = read(|p| args.Source(p));
                     let json = read(|p| args.WebMessageAsJson(p));
-                    if let Some(reply) = crate::passwords::handle_page_message(&a, &t, &source, &json) {
-                        let _ = c.PostWebMessageAsJson(&windows::core::HSTRING::from(reply));
-                    }
+                    crate::passwords::handle_page_message(&a, &t, &source, &json);
                     Ok(())
                 })),
                 &mut token,

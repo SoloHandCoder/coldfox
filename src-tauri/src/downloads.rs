@@ -8,16 +8,41 @@ use std::path::{Path, PathBuf};
 /// or device names); falls back to "download".
 pub fn safe_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\', ':']).next().unwrap_or("");
-    let cleaned: String =
-        last.chars().map(|c| if c.is_control() || "<>\"|?*".contains(c) { '_' } else { c }).collect();
+    // Invisible formatting characters (e.g. right-to-left override) could make
+    // "x\u{202e}fdp.exe" display as a PDF, so they are replaced too.
+    let invisible = |c: char| {
+        matches!(c, '\u{00AD}' | '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let cleaned: String = last
+        .chars()
+        .map(|c| if c.is_control() || invisible(c) || "<>\"|?*".contains(c) { '_' } else { c })
+        .collect();
     let cleaned = cleaned.trim_start().trim_end_matches(['.', ' ']).to_string();
     if cleaned.is_empty() || cleaned.chars().all(|c| c == '.') {
         return "download".into();
     }
     let stem = cleaned.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
-    if reserved { format!("_{cleaned}") } else { cleaned }
+    let name = if reserved { format!("_{cleaned}") } else { cleaned };
+    shorten(&name, 200)
+}
+
+/// Cuts a file name to at most `max` bytes, keeping a short extension.
+fn shorten(name: &str, max: usize) -> String {
+    if name.len() <= max {
+        return name.to_string();
+    }
+    let ext = match name.rfind('.') {
+        Some(i) if i > 0 && name.len() - i <= 16 => &name[i..],
+        _ => "",
+    };
+    let stem = &name[..name.len() - ext.len()];
+    let mut cut = max - ext.len();
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{ext}", &stem[..cut])
 }
 
 /// `dir/name`, or `dir/name (1).ext`, `(2)`, … if that file already exists.
@@ -87,6 +112,12 @@ unsafe fn read(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> Strin
     if f(&mut p).is_ok() { take_pwstr(p) } else { String::new() }
 }
 
+/// A path is taken if a file is there or a running download will put one there
+/// (WebView2 only creates the final file when the download finishes).
+fn path_taken(p: &Path) -> bool {
+    p.exists() || items().iter().any(|i| i.state == DownloadState::InProgress && Path::new(&i.path) == p)
+}
+
 fn state_of(op: &ICoreWebView2DownloadOperation) -> DownloadState {
     let mut s = COREWEBVIEW2_DOWNLOAD_STATE::default();
     unsafe {
@@ -111,7 +142,15 @@ fn publish(app: &AppHandle, item: &DownloadItem) {
     if item.window.is_none() && item.state != DownloadState::InProgress {
         let _ = app.state::<AppState>().db.save_download(item);
     }
-    let _ = app.emit("downloads:changed", item);
+    match &item.window {
+        // A private window's downloads are nobody else's business.
+        Some(w) => {
+            let _ = app.emit_to(tauri::EventTarget::webview(crate::tabs::webviews::ui_label(w)), "downloads:changed", item);
+        }
+        None => {
+            let _ = app.emit("downloads:changed", item);
+        }
+    }
 }
 
 fn update(app: &AppHandle, id: &str, f: impl FnOnce(&mut DownloadItem)) {
@@ -142,7 +181,7 @@ pub fn attach(app: &AppHandle, core: &ICoreWebView2, tab: &str) {
                 let suggested = read(|p| args.ResultFilePath(p));
                 let name = safe_file_name(Path::new(&suggested).file_name().and_then(|n| n.to_str()).unwrap_or(""));
                 let dir = downloads_dir(&app);
-                let path = unique_path(&dir, &name, |p| p.exists());
+                let path = unique_path(&dir, &name, path_taken);
                 let _ = args.SetResultFilePath(&HSTRING::from(path.as_os_str()));
                 // Coldfox shows its own downloads list instead of WebView2's.
                 let _ = args.SetHandled(true);
@@ -322,6 +361,36 @@ mod tests {
         assert_eq!(safe_file_name("CON.txt"), "_CON.txt");
         assert_eq!(safe_file_name("  .. "), "download");
         assert_eq!(safe_file_name("name. "), "name");
+    }
+
+    #[test]
+    fn running_downloads_reserve_their_path() {
+        let dir = std::env::temp_dir().join(format!("cf-dl-{}", uuid::Uuid::new_v4()));
+        let p = dir.join("same.bin");
+        assert!(!path_taken(&p));
+        items().push(DownloadItem {
+            id: "x".into(),
+            url: String::new(),
+            file_name: "same.bin".into(),
+            path: p.to_string_lossy().into_owned(),
+            received: 0,
+            total: None,
+            state: DownloadState::InProgress,
+            started_at: 0,
+            window: None,
+        });
+        assert!(path_taken(&p), "a second download must not reuse a running one's path");
+        items().retain(|i| i.id != "x");
+    }
+
+    #[test]
+    fn file_names_cannot_hide_their_extension() {
+        // U+202E (right-to-left override) would show "x\u{202e}fdp.exe" as "xexe.pdf".
+        assert_eq!(safe_file_name("x\u{202e}fdp.exe"), "x_fdp.exe");
+        assert_eq!(safe_file_name("CONIN$"), "_CONIN$");
+        let long = format!("{}.zip", "a".repeat(400));
+        let safe = safe_file_name(&long);
+        assert!(safe.len() <= 200 && safe.ends_with(".zip"));
     }
 
     #[test]
