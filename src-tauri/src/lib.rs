@@ -1,3 +1,4 @@
+mod privacy;
 mod tabs;
 mod db;
 mod omnibox;
