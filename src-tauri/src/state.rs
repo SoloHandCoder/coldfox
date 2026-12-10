@@ -4,6 +4,19 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
+static MAIN_THREAD: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+/// Records the UI (main) thread. Called once from setup.
+pub fn mark_main_thread() {
+    let _ = MAIN_THREAD.set(std::thread::current().id());
+}
+
+/// Creating windows or webviews from the main thread deadlocks on Windows
+/// (Tauri waits for the event loop it is blocking), so callers check this.
+pub fn on_main_thread() -> bool {
+    MAIN_THREAD.get() == Some(&std::thread::current().id())
+}
+
 /// The content area of a window (below the toolbar), in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {

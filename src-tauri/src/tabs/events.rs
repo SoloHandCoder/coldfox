@@ -13,6 +13,27 @@ unsafe fn read(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> Strin
     if f(&mut p).is_ok() { take_pwstr(p) } else { String::new() }
 }
 
+/// Reads a whole COM stream (favicons are tiny; capped at 256 KB).
+unsafe fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let mut n = 0u32;
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n)) };
+        if hr.is_err() {
+            return None;
+        }
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+        if out.len() > 256 * 1024 {
+            return None;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 pub fn attach(app: &AppHandle, webview: &Webview, id: &str) {
     let app = app.clone();
     let id = id.to_string();
@@ -92,8 +113,21 @@ pub fn attach(app: &AppHandle, webview: &Webview, id: &str) {
             let _ = core15.add_FaviconChanged(
                 &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
                     if let Some(c) = sender.and_then(|c| c.cast::<ICoreWebView2_15>().ok()) {
-                        let icon = read(|p| c.FaviconUri(p));
-                        update_tab(&a, &t, |s| s.favicon = (!icon.is_empty()).then_some(icon));
+                        let (a2, t2) = (a.clone(), t.clone());
+                        // The icon comes from WebView2's own cache as PNG bytes; the UI shows it
+                        // as a data: URL, so Coldfox's interface never fetches anything.
+                        let _ = c.GetFavicon(
+                            COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                            &GetFaviconCompletedHandler::create(Box::new(move |hr, stream| {
+                                let icon = if hr.is_ok() { stream.and_then(|s| read_stream(&s)) } else { None };
+                                let url = icon.map(|b| {
+                                    use base64::Engine;
+                                    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))
+                                });
+                                update_tab(&a2, &t2, |s| s.favicon = url);
+                                Ok(())
+                            })),
+                        );
                     }
                     Ok(())
                 })),

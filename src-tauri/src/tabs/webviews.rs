@@ -81,8 +81,8 @@ fn spawn(app: &AppHandle, window: &str, id: &str, url: &str) -> tauri::Result<()
 fn open_tab_after(app: &AppHandle, opener: &str, url: String) {
     let app2 = app.clone();
     let opener = opener.to_string();
-    // Runs after the current WebView2 callback returns.
-    let _ = app.run_on_main_thread(move || {
+    // Off the WebView2 callback (main) thread: creating a webview there deadlocks.
+    std::thread::spawn(move || {
         let state = app2.state::<AppState>();
         let window = state.reg().get(&opener).map(|t| t.window.clone());
         if let Some(window) = window {
@@ -100,6 +100,14 @@ pub fn layout(app: &AppHandle, window: &str) {
         let reg = state.reg();
         (reg.tabs(window), reg.active(window))
     };
+    let needs_spawn = tabs.iter().any(|t| {
+        active.as_deref() == Some(t.id.as_str()) && t.internal.is_none() && app.get_webview(&tab_label(&t.id)).is_none()
+    });
+    if needs_spawn && crate::state::on_main_thread() {
+        let (app, window) = (app.clone(), window.to_string());
+        std::thread::spawn(move || layout(&app, &window));
+        return;
+    }
     let bounds = state.bounds(window);
     let overlay = state.overlay(window);
     for tab in &tabs {

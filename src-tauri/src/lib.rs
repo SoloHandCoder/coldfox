@@ -16,6 +16,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            state::mark_main_thread();
             let data_root = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&data_root)?;
             // Leftovers from private windows that didn't close cleanly.

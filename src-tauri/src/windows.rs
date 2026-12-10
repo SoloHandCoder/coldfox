@@ -25,7 +25,7 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let ui = WebviewBuilder::new(
         ui_label(&label),
-        WebviewUrl::App(format!("index.html?window={label}&private={private}").into()),
+        WebviewUrl::App(std::path::PathBuf::new()),
     )
     .additional_browser_args(crate::tabs::webviews::BROWSER_ARGS)
     .auto_resize();

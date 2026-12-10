@@ -90,6 +90,7 @@ impl Registry {
         self.windows.get(label).is_some_and(|w| w.private)
     }
 
+    #[cfg(test)]
     pub fn has_window(&self, label: &str) -> bool {
         self.windows.contains_key(label)
     }
@@ -217,6 +218,7 @@ impl Registry {
         self.windows.values().filter(|w| !w.private).count()
     }
 
+    #[cfg(test)]
     pub fn private_window_count(&self) -> usize {
         self.windows.values().filter(|w| w.private).count()
     }

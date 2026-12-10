@@ -236,8 +236,9 @@ pub fn set_overlay(app: AppHandle, webview: Webview, state: State<AppState>, on:
     }
 }
 
+/// Async so it runs off the main thread (window creation there deadlocks on Windows).
 #[tauri::command]
-pub fn window_new(app: AppHandle, private: bool) -> CmdResult<()> {
+pub async fn window_new(app: AppHandle, private: bool) -> CmdResult<()> {
     crate::windows::open_window(&app, private, None).map(|_| ()).map_err(err)
 }
 

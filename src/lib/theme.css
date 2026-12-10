@@ -1,0 +1,124 @@
+/* Coldfox design tokens. Light = frost, dark = polar night. */
+:root {
+  --frost: #eef4fb;          /* window chrome */
+  --glacier: #dce7f5;        /* inactive tabs, hovers */
+  --glacier-strong: #c9daf0;
+  --snow: #ffffff;           /* active tab, address bar, pages */
+  --ice-text: #0e2a47;       /* primary text */
+  --ice-muted: #56708f;      /* secondary text */
+  --accent: #3b82f6;         /* Coldfox blue */
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --edge: rgba(14, 42, 71, 0.1);
+  --danger: #c2410c;
+  --page-bg: #f7faff;
+  --veil: rgba(238, 244, 251, 0.72);
+
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 150ms;
+  --med: 190ms;
+
+  --titlebar-h: 40px;
+  --toolbar-h: 46px;
+  --bookmarks-h: 30px;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --frost: #0a1424;
+  --glacier: #12223a;
+  --glacier-strong: #1b304f;
+  --snow: #172b47;
+  --ice-text: #e3eefa;
+  --ice-muted: #8ea6c4;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --edge: rgba(227, 238, 250, 0.09);
+  --danger: #fb923c;
+  --page-bg: #0d1a2d;
+  --veil: rgba(10, 20, 36, 0.72);
+  color-scheme: dark;
+}
+
+/* Private windows: deeper, colder navy regardless of theme. */
+:root[data-private="true"] {
+  --frost: #08101f;
+  --glacier: #101d36;
+  --glacier-strong: #182a4c;
+  --snow: #13244a;
+  --ice-text: #e6edff;
+  --ice-muted: #8d9fc7;
+  --accent: #7aa2ff;
+  --accent-soft: rgba(122, 162, 255, 0.18);
+  --edge: rgba(230, 237, 255, 0.08);
+  --page-bg: #0b1530;
+  --veil: rgba(8, 16, 31, 0.75);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--frost);
+  color: var(--ice-text);
+  font: 13px/1.4 var(--font);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--ice-muted);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--glacier);
+  color: var(--ice-text);
+}
+.icon-btn:active:not(:disabled) {
+  background: var(--glacier-strong);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

@@ -8,9 +8,13 @@ mod session;
 mod settings;
 
 pub use bookmarks::{now_ms, Bookmark};
-pub use history::{HistoryEntry, Suggestion, SuggestionKind};
+pub use history::{HistoryEntry, Suggestion};
+#[cfg(test)]
+pub use history::SuggestionKind;
 pub use session::SessionWindow;
-pub use settings::{Homepage, Settings, Theme, Tracking};
+pub use settings::{Homepage, Settings, Tracking};
+#[cfg(test)]
+pub use settings::Theme;
 
 use rusqlite::Connection;
 use std::path::Path;
@@ -35,6 +39,7 @@ impl Db {
         Self::init(conn)
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> Result<Db> {
         Self::init(Connection::open_in_memory()?)
     }
