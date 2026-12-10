@@ -69,3 +69,17 @@ impl Db {
         Ok(())
     }
 }
+
+impl Db {
+    /// Adds imported bookmarks that aren't bookmarked yet. Returns how many.
+    pub fn import_bookmarks(&self, items: &[crate::import::ImportedBookmark]) -> Result<usize> {
+        let mut n = 0;
+        for b in items {
+            if self.bookmark_for_url(&b.url)?.is_none() {
+                self.add_bookmark(&b.url, &b.title)?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}

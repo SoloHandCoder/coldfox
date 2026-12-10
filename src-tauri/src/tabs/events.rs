@@ -36,7 +36,7 @@ unsafe fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Option<V
 }
 
 /// Wires a freshly created tab page. Runs on the main thread.
-pub fn attach(app: &AppHandle, controller: &ICoreWebView2Controller, core: &ICoreWebView2, id: &str) {
+pub fn attach(app: &AppHandle, controller: &ICoreWebView2Controller, core: &ICoreWebView2, id: &str, normal: bool) {
     let app = app.clone();
     let id = id.to_string();
     unsafe {
@@ -145,6 +145,26 @@ pub fn attach(app: &AppHandle, controller: &ICoreWebView2Controller, core: &ICor
             })),
             &mut token,
         );
+
+        crate::downloads::attach(&app, core, &id);
+
+        // Password helper messages (normal windows only). The address used is
+        // WebView2's own record of the sending page, never the page's claim.
+        if normal {
+            let (a, t) = (app.clone(), id.clone());
+            let _ = core.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+                    let (Some(c), Some(args)) = (sender, args) else { return Ok(()) };
+                    let source = read(|p| args.Source(p));
+                    let json = read(|p| args.WebMessageAsJson(p));
+                    if let Some(reply) = crate::passwords::handle_page_message(&a, &t, &source, &json) {
+                        let _ = c.PostWebMessageAsJson(&windows::core::HSTRING::from(reply));
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
 
         // window.open / target=_blank: a new tab next to this one becomes the
         // popup window, so the opener link (e.g. "Sign in with…") survives.

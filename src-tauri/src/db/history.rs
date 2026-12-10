@@ -70,6 +70,7 @@ impl Db {
 
     pub fn delete_history(&self, id: i64) -> Result<()> {
         self.conn().execute("DELETE FROM history WHERE id = ?1", [id])?;
+        self.flush_log();
         Ok(())
     }
 
@@ -77,6 +78,7 @@ impl Db {
     pub fn clear_history(&self, since_ms: Option<i64>) -> Result<()> {
         self.conn()
             .execute("DELETE FROM history WHERE visited_at >= ?1", [since_ms.unwrap_or(i64::MIN)])?;
+        self.flush_log();
         Ok(())
     }
 
@@ -120,5 +122,25 @@ impl Db {
         }
         out.truncate(limit as usize);
         Ok(out)
+    }
+}
+
+impl Db {
+    /// Adds imported visits: new pages are added, known pages keep the larger
+    /// visit time and add up their visit counts. Returns pages added or updated.
+    pub fn import_history(&self, items: &[crate::import::ImportedHistory]) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut n = 0;
+        for h in items {
+            n += tx.execute(
+                "INSERT INTO history (url, title, visited_at, visit_count) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(url) DO UPDATE SET visited_at = MAX(visited_at, ?3), visit_count = visit_count + ?4,
+                 title = CASE WHEN title = '' THEN ?2 ELSE title END",
+                rusqlite::params![h.url, h.title, h.last_ms, h.visits.max(1)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n)
     }
 }

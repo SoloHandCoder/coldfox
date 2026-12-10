@@ -14,6 +14,9 @@ pub enum InternalPage {
     History,
     Bookmarks,
     Settings,
+    Passwords,
+    Downloads,
+    Import,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -38,6 +41,9 @@ impl InternalPage {
             "history" => InternalPage::History,
             "bookmarks" => InternalPage::Bookmarks,
             "settings" => InternalPage::Settings,
+            "passwords" => InternalPage::Passwords,
+            "downloads" => InternalPage::Downloads,
+            "import" => InternalPage::Import,
             _ => return None,
         })
     }
@@ -48,6 +54,9 @@ impl InternalPage {
             InternalPage::History => "coldfox://history",
             InternalPage::Bookmarks => "coldfox://bookmarks",
             InternalPage::Settings => "coldfox://settings",
+            InternalPage::Passwords => "coldfox://passwords",
+            InternalPage::Downloads => "coldfox://downloads",
+            InternalPage::Import => "coldfox://import",
         }
     }
 }
@@ -106,6 +115,9 @@ impl Registry {
             Some(InternalPage::History) => "History",
             Some(InternalPage::Bookmarks) => "Bookmarks",
             Some(InternalPage::Settings) => "Settings",
+            Some(InternalPage::Passwords) => "Passwords",
+            Some(InternalPage::Downloads) => "Downloads",
+            Some(InternalPage::Import) => "Import",
             None => "",
         }
         .to_string();
@@ -227,6 +239,47 @@ impl Registry {
     pub fn pop_closed(&mut self) -> Option<(WindowLabel, String)> {
         self.closed.pop()
     }
+
+    /// Moves a live tab into another window at `index` and makes it active
+    /// there. Only between normal windows: private tabs never move.
+    pub fn transfer_tab(&mut self, id: &str, to: &str, index: usize) -> Result<TransferOutcome, &'static str> {
+        let from = self.tabs.get(id).ok_or("no such tab")?.window.clone();
+        if from == to {
+            return Err("already there");
+        }
+        let (src_private, dst_private) = (
+            self.windows.get(&from).ok_or("no such window")?.private,
+            self.windows.get(to).ok_or("no such window")?.private,
+        );
+        if src_private || dst_private {
+            return Err("private tabs stay in their window");
+        }
+        let src = self.windows.get_mut(&from).expect("checked");
+        let pos = src.order.iter().position(|t| t == id).ok_or("no such tab")?;
+        src.order.remove(pos);
+        if src.active.as_deref() == Some(id) {
+            src.active = src.order.get(pos).or_else(|| pos.checked_sub(1).and_then(|p| src.order.get(p))).cloned();
+        }
+        let outcome = if src.order.is_empty() {
+            TransferOutcome::SourceEmpty(from)
+        } else {
+            TransferOutcome::SourceKeeps(from)
+        };
+        let dst = self.windows.get_mut(to).expect("checked");
+        dst.order.insert(index.min(dst.order.len()), id.to_string());
+        dst.active = Some(id.to_string());
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.window = to.to_string();
+        }
+        Ok(outcome)
+    }
+}
+
+/// What the source window is left with after a tab moves out.
+#[derive(Debug, PartialEq)]
+pub enum TransferOutcome {
+    SourceEmpty(WindowLabel),
+    SourceKeeps(WindowLabel),
 }
 
 #[cfg(test)]
@@ -242,6 +295,38 @@ mod tests {
     }
 
     #[test]
+    fn transfer_moves_between_normal_windows() {
+        let mut r = Registry::default();
+        r.add_window("w1", false);
+        r.add_window("w2", false);
+        let a = r.create_tab("w1", url("https://a/"), None, true);
+        let b = r.create_tab("w1", url("https://b/"), None, true);
+        r.create_tab("w2", url("https://c/"), None, true);
+        assert_eq!(r.transfer_tab(&b, "w2", 0), Ok(TransferOutcome::SourceKeeps("w1".into())));
+        assert_eq!(urls(&r, "w2"), ["https://b/", "https://c/"]);
+        assert_eq!(r.active("w2").as_deref(), Some(b.as_str()));
+        assert_eq!(r.get(&b).unwrap().window, "w2");
+        assert_eq!(r.active("w1").as_deref(), Some(a.as_str()), "source falls back to a remaining tab");
+        assert_eq!(r.transfer_tab(&a, "w2", 99), Ok(TransferOutcome::SourceEmpty("w1".into())));
+        assert_eq!(urls(&r, "w2").last().map(String::as_str), Some("https://a/"));
+        assert_eq!(r.transfer_tab(&a, "w2", 0), Err("already there"));
+    }
+
+    #[test]
+    fn transfer_refuses_private() {
+        let mut r = Registry::default();
+        r.add_window("w1", false);
+        r.add_window("p1", true);
+        r.add_window("p2", true);
+        let n = r.create_tab("w1", url("https://a/"), None, true);
+        let p = r.create_tab("p1", url("https://b/"), None, true);
+        assert!(r.transfer_tab(&n, "p1", 0).is_err());
+        assert!(r.transfer_tab(&p, "w1", 0).is_err());
+        assert!(r.transfer_tab(&p, "p2", 0).is_err());
+        assert!(r.transfer_tab(&n, "nope", 0).is_err());
+    }
+
+    #[test]
     fn background_tabs_are_not_loading() {
         let mut r = Registry::default();
         r.add_window("w1", false);
@@ -253,7 +338,15 @@ mod tests {
 
     #[test]
     fn internal_page_urls_roundtrip() {
-        for p in [InternalPage::NewTab, InternalPage::History, InternalPage::Bookmarks, InternalPage::Settings] {
+        for p in [
+            InternalPage::NewTab,
+            InternalPage::History,
+            InternalPage::Bookmarks,
+            InternalPage::Settings,
+            InternalPage::Passwords,
+            InternalPage::Downloads,
+            InternalPage::Import,
+        ] {
             assert_eq!(InternalPage::from_url(p.to_url()), Some(p));
         }
         assert_eq!(InternalPage::to_url(InternalPage::NewTab), "coldfox://newtab");

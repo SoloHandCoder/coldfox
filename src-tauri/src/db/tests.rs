@@ -164,3 +164,35 @@ fn open_file_persists() {
     let db = Db::open(&path).unwrap();
     assert_eq!(db.search_history("", 10).unwrap().len(), 1);
 }
+
+#[test]
+fn import_merges_history_and_skips_known_bookmarks() {
+    use crate::import::{ImportedBookmark, ImportedHistory};
+    let db = Db::open_in_memory().unwrap();
+    db.add_visit("https://a.com/", "A", 100).unwrap();
+    db.add_bookmark("https://a.com/", "A").unwrap();
+    let h = |u: &str, at: i64| ImportedHistory { url: u.into(), title: "T".into(), visits: 3, last_ms: at };
+    assert_eq!(db.import_history(&[h("https://a.com/", 50), h("https://b.com/", 200)]).unwrap(), 2);
+    let all = db.search_history("", 10).unwrap();
+    let a = all.iter().find(|e| e.url == "https://a.com/").unwrap();
+    assert_eq!((a.visit_count, a.visited_at, a.title.as_str()), (4, 100, "A"));
+    let b = |u: &str| ImportedBookmark { url: u.into(), title: "x".into() };
+    assert_eq!(db.import_bookmarks(&[b("https://a.com/"), b("https://c.com/"), b("https://c.com/")]).unwrap(), 1);
+    assert_eq!(db.list_bookmarks().unwrap().len(), 2);
+}
+
+#[test]
+fn deleted_rows_are_wiped_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let db = Db::open(&path).unwrap();
+    db.add_visit("https://secret-site.example/", "Secret Title", 1).unwrap();
+    db.clear_history(None).unwrap();
+    drop(db);
+    let bytes: Vec<u8> = ["", "-wal"]
+        .iter()
+        .filter_map(|ext| std::fs::read(format!("{}{ext}", path.display())).ok())
+        .flatten()
+        .collect();
+    assert!(!bytes.windows(12).any(|w| w == b"Secret Title"), "cleared history must not stay readable on disk");
+}

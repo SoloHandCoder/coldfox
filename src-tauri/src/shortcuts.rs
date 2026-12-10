@@ -24,6 +24,7 @@ pub fn action_for(vkey: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'sta
         (false, false, true, RIGHT, _) => "forward",
         (true, false, false, _, Some('H')) => "history",
         (true, false, false, _, Some('D')) => "bookmarkPage",
+        (true, false, false, _, Some('J')) => "downloads",
         _ => return None,
     })
 }
@@ -90,6 +91,7 @@ mod tests {
         assert_eq!(action_for(LEFT, false, false, true), Some("back"));
         assert_eq!(action_for(RIGHT, false, false, true), Some("forward"));
         assert_eq!(action_for(k('H'), true, false, false), Some("history"));
+        assert_eq!(action_for(k('J'), true, false, false), Some("downloads"));
         assert_eq!(action_for(k('D'), true, false, false), Some("bookmarkPage"));
     }
 

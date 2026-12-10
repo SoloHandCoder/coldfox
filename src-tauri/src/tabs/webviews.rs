@@ -59,18 +59,19 @@ pub fn layout(app: &AppHandle, window: &str) {
     let scale = app.get_window(window).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     let rect = state.bounds(window).map(|b| (b.x, b.y, b.w.max(1.0), b.h.max(1.0), scale));
     let overlay = state.overlay(window);
+    let parent = app.get_window(window).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
     // Hide first, then show: switching tabs never shows two pages at once.
     for tab in &tabs {
         let is_active = active.as_deref() == Some(tab.id.as_str());
         if !is_active || tab.internal.is_some() {
-            native::place(&tab.id, None, false);
+            native::place(&tab.id, parent, None, false);
         }
     }
     if let Some(tab) = tabs.iter().find(|t| active.as_deref() == Some(t.id.as_str()) && t.internal.is_none()) {
         if !native::exists(&tab.id) {
             native::create(app, window, &tab.id, &tab.url, None);
         }
-        native::place(&tab.id, rect, !overlay);
+        native::place(&tab.id, parent, rect, !overlay);
     }
     emit_tabs(app, window);
 }

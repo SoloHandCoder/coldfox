@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type InternalPage = "newtab" | "history" | "bookmarks" | "settings";
+export type InternalPage = "newtab" | "history" | "bookmarks" | "settings" | "passwords" | "downloads" | "import";
 
 export interface TabState {
   id: string;
@@ -37,7 +37,20 @@ export interface Settings {
   live_search_suggestions: boolean;
   show_bookmarks_bar: boolean;
   check_for_updates: boolean;
+  offer_passwords: boolean;
+  import_offered: boolean;
 }
+
+export interface Login { id: number; origin: string; username: string; used_at: number; }
+export interface PasswordOffer { id: string; origin: string; username: string; update: boolean; }
+export type DownloadState = "in_progress" | "completed" | "interrupted" | "cancelled";
+export interface DownloadItem {
+  id: string; url: string; file_name: string; path: string; received: number; total: number | null;
+  state: DownloadState; started_at: number; window: string | null;
+}
+export interface ImportSource { id: "chrome" | "edge" | "firefox"; name: string; found: boolean; passwords_in_profile: boolean; }
+export interface ImportResult { bookmarks: number; history: number; passwords: number; needs_primary_password: boolean; }
+export interface UpdateInfo { version: string; notes: string | null; }
 
 export const api = {
   tabCreate: (input?: string) => invoke<string>("tab_create", { input: input ?? null }),
@@ -68,4 +81,25 @@ export const api = {
   bookmarkRename: (id: number, title: string) => invoke("bookmark_rename", { id, title }),
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) => invoke("settings_set", { settings }),
+  tabAdopt: (id: string, index: number) => invoke("tab_adopt", { id, index }),
+  tabDetach: (id: string, x: number, y: number) => invoke("tab_detach", { id, x, y }),
+  passwordOfferAnswer: (id: string, save: boolean) => invoke("password_offer_answer", { id, save }),
+  passwordsList: () => invoke<Login[]>("passwords_list"),
+  passwordReveal: (id: number) => invoke<string>("password_reveal", { id }),
+  passwordUpdate: (id: number, username: string, password: string | null) => invoke("password_update", { id, username, password }),
+  passwordDelete: (id: number) => invoke("password_delete", { id }),
+  downloadsList: () => invoke<DownloadItem[]>("downloads_list"),
+  downloadCancel: (id: string) => invoke("download_cancel", { id }),
+  downloadOpen: (id: string) => invoke("download_open", { id }),
+  downloadShow: (id: string) => invoke("download_show", { id }),
+  downloadsClear: () => invoke("downloads_clear"),
+  pickFolder: () => invoke<string | null>("pick_folder"),
+  importSources: () => invoke<ImportSource[]>("import_sources"),
+  importBrowser: (id: string, bookmarks: boolean, history: boolean, passwords: boolean, primaryPassword: string | null) =>
+    invoke<ImportResult>("import_browser", { id, bookmarks, history, passwords, primaryPassword }),
+  importPasswordCsv: () => invoke<number | null>("import_password_csv"),
+  defaultBrowserStatus: () => invoke<boolean>("default_browser_status"),
+  defaultBrowserOpen: () => invoke("default_browser_open"),
+  updateCheck: () => invoke<UpdateInfo | null>("update_check"),
+  updateInstall: () => invoke("update_install"),
 };

@@ -13,6 +13,17 @@ static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
 /// Opens a Coldfox window: a frameless window holding the UI webview, with
 /// either the restored tabs of `session` or one home tab.
 pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow>) -> tauri::Result<String> {
+    open_window_with(app, private, session, None)
+}
+
+/// A tab dragged out of a window becomes a new window at the drop point.
+pub struct Adopt {
+    pub tab: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn open_window_with(app: &AppHandle, private: bool, session: Option<SessionWindow>, adopt: Option<Adopt>) -> tauri::Result<String> {
     let label = format!("w{}", NEXT_WINDOW.fetch_add(1, Ordering::SeqCst));
     let state = app.state::<AppState>();
     state.reg().add_window(&label, private);
@@ -24,8 +35,13 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
         .title(if private { "Coldfox — Private" } else { "Coldfox" })
         .inner_size(1280.0, 800.0)
         .min_inner_size(640.0, 400.0)
-        .decorations(false)
-        .build()?;
+        .decorations(false);
+    let window = match &adopt {
+        // Put the new tab strip under the pointer.
+        Some(a) => window.position((a.x - 120.0).max(0.0), (a.y - 18.0).max(0.0)),
+        None => window,
+    }
+    .build()?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let ui = WebviewBuilder::new(
         ui_label(&label),
@@ -40,7 +56,12 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
     };
     window.add_child(ui, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
 
-    match session.filter(|s| !s.tabs.is_empty()) {
+    let adopted = adopt.and_then(|a| state.reg().transfer_tab(&a.tab, &label, 0).ok());
+    if let Some(outcome) = adopted {
+        if let crate::tabs::registry::TransferOutcome::SourceKeeps(from) = outcome {
+            layout(app, &from);
+        }
+    } else { match session.filter(|s| !s.tabs.is_empty()) {
         Some(s) => {
             for (i, url) in s.tabs.iter().enumerate() {
                 let target = match InternalPage::from_url(url) {
@@ -54,7 +75,7 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
             let home = state.db.settings().map(|s| s.homepage).unwrap_or_default();
             state.reg().create_tab(&label, home_target(&home), None, true);
         }
-    }
+    } }
 
     let app2 = app.clone();
     let label2 = label.clone();
@@ -70,6 +91,7 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
                 native::close(&tab.id);
             }
             state.reg().remove_window(&label2);
+            crate::downloads::forget_window(&label2);
             if let Some(dir) = state.forget_window(&label2) {
                 native::release_env(&dir);
                 privacy::remove_private_dir(dir);

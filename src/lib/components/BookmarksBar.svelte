@@ -13,7 +13,7 @@
 
 <div class="bar">
   {#each bookmarks as b (b.id)}
-    <button title={b.url} onclick={(e) => open(b, e)} onauxclick={(e) => open(b, e)}>{b.title || b.url}</button>
+    <button title={b.url} onclick={(e) => open(b, e)} onauxclick={(e) => e.button === 1 && open(b, e)}>{b.title || b.url}</button>
   {:else}
     <span class="empty">Bookmarks you add with the star show up here.</span>
   {/each}

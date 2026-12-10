@@ -3,8 +3,64 @@
   import { api, type TabState } from "../api";
   import { tabsState } from "../tabs.svelte";
   import Icon from "./Icon.svelte";
+  import { flip } from "svelte/animate";
 
   const win = getCurrentWindow();
+  const MIME = "application/x-coldfox-tab";
+  let dragging: string | null = $state(null);
+  let dropAt: number | null = $state(null);
+
+  const internalIcon: Record<string, string> = {
+    settings: "gear", history: "clock", bookmarks: "bookmarks", passwords: "key", downloads: "download", import: "import",
+  };
+
+  function onDragStart(e: DragEvent, t: TabState) {
+    if (!e.dataTransfer) return;
+    e.dataTransfer.setData(MIME, JSON.stringify({ id: t.id, private: tabsState.private }));
+    e.dataTransfer.effectAllowed = "move";
+    dragging = t.id;
+  }
+
+  /** The gap (0..n) the pointer is over. */
+  function gapAt(x: number): number {
+    const tabs = [...(strip?.querySelectorAll<HTMLElement>(".tab") ?? [])];
+    const i = tabs.findIndex((el) => {
+      const r = el.getBoundingClientRect();
+      return x < r.left + r.width / 2;
+    });
+    return i < 0 ? tabs.length : i;
+  }
+
+  function onDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes(MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    dropAt = gapAt(e.clientX);
+  }
+
+  async function onDrop(e: DragEvent) {
+    const raw = e.dataTransfer?.getData(MIME);
+    const gap = dropAt ?? gapAt(e.clientX);
+    dropAt = null;
+    if (!raw) return;
+    e.preventDefault();
+    const { id, private: fromPrivate } = JSON.parse(raw) as { id: string; private: boolean };
+    const from = tabsState.tabs.findIndex((t) => t.id === id);
+    if (from >= 0) {
+      await api.tabMove(id, gap > from ? gap - 1 : gap);
+    } else if (!fromPrivate && !tabsState.private) {
+      await api.tabAdopt(id, gap);
+    }
+  }
+
+  function onDragEnd(e: DragEvent, t: TabState) {
+    dragging = null;
+    dropAt = null;
+    if (e.dataTransfer?.dropEffect !== "none" || tabsState.tabs.length < 2 || tabsState.private) return;
+    // Let go well away from the tab strip: the tab becomes its own window.
+    const away = e.clientY > 90 || e.clientY < -20 || e.clientX < -20 || e.clientX > innerWidth + 20;
+    if (away) api.tabDetach(t.id, e.screenX, e.screenY);
+  }
   let strip: HTMLDivElement | undefined = $state();
 
   function title(t: TabState) {
@@ -37,10 +93,27 @@
       <Icon name="mask" size={14} /> Private
     </span>
   {/if}
-  <div class="strip" bind:this={strip} onwheel={onWheel} role="tablist" data-tauri-drag-region>
-    {#each tabsState.tabs as t (t.id)}
+  <div
+    class="strip"
+    bind:this={strip}
+    onwheel={onWheel}
+    role="tablist"
+    tabindex="-1"
+    data-tauri-drag-region
+    ondragover={onDragOver}
+    ondragleave={(e) => e.currentTarget === e.target && (dropAt = null)}
+    ondrop={onDrop}
+  >
+    {#each tabsState.tabs as t, i (t.id)}
       <div
         class="tab"
+        animate:flip={{ duration: 180 }}
+        draggable="true"
+        ondragstart={(e) => onDragStart(e, t)}
+        ondragend={(e) => onDragEnd(e, t)}
+        class:dragging={dragging === t.id}
+        class:drop-before={dropAt === i}
+        class:drop-after={dropAt === tabsState.tabs.length && i === tabsState.tabs.length - 1}
         class:active={t.id === tabsState.active}
         data-id={t.id}
         role="tab"
@@ -57,7 +130,7 @@
           {:else if icon(t)}
             <img src={icon(t)} alt="" width="16" height="16" />
           {:else}
-            <Icon name={t.internal === "settings" ? "gear" : t.internal === "history" ? "clock" : t.internal === "bookmarks" ? "bookmarks" : "globe"} size={14} />
+            <Icon name={(t.internal && internalIcon[t.internal]) || "globe"} size={14} />
           {/if}
         </span>
         <span class="label">{title(t)}</span>
@@ -71,10 +144,12 @@
         </button>
       </div>
     {/each}
-    <button class="icon-btn new-tab" aria-label="New tab" onclick={() => api.tabCreate()}>
-      <Icon name="plus" />
-    </button>
   </div>
+  <button class="icon-btn new-tab" aria-label="New tab" onclick={() => api.tabCreate()}>
+    <Icon name="plus" />
+  </button>
+  <!-- Always leave some title bar to drag the window by. -->
+  <div class="drag-space" data-tauri-drag-region></div>
 
   <div class="window-controls">
     <button aria-label="Minimize" onclick={() => win.minimize()}><Icon name="minimize" size={14} /></button>
@@ -219,6 +294,33 @@
     flex: none;
     align-self: center;
     margin-left: 2px;
+  }
+  .drag-space {
+    flex: 1 0 48px;
+    align-self: stretch;
+  }
+  .strip {
+    flex: 0 1 auto;
+  }
+  .tab.dragging {
+    opacity: 0.45;
+  }
+  .tab.drop-before::after,
+  .tab.drop-after::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .tab.drop-before::after {
+    left: -2px;
+  }
+  .tab.drop-after::after {
+    right: -2px;
   }
 
   .window-controls {

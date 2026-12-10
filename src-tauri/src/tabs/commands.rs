@@ -6,7 +6,7 @@ use crate::db::{Bookmark, Db, HistoryEntry, Homepage, Settings, Suggestion};
 use crate::omnibox::{resolve_input, SearchEngine};
 use crate::state::{AppState, Bounds};
 use crate::tabs::native;
-use crate::tabs::registry::{CloseOutcome, InternalPage, TabState, TabTarget};
+use crate::tabs::registry::{CloseOutcome, InternalPage, TabState, TabTarget, TransferOutcome};
 use crate::tabs::webviews::{emit_tabs, layout};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
@@ -242,6 +242,44 @@ pub fn set_overlay(app: AppHandle, webview: Webview, state: State<AppState>, on:
 #[tauri::command]
 pub async fn window_new(app: AppHandle, private: bool) -> CmdResult<()> {
     crate::windows::open_window(&app, private, None).map(|_| ()).map_err(err)
+}
+
+/// A tab dropped on this window's tab strip from another window.
+#[tauri::command]
+pub fn tab_adopt(app: AppHandle, webview: Webview, state: State<AppState>, id: String, index: usize) -> CmdResult<()> {
+    let to = window_of(&webview);
+    let outcome = state.reg().transfer_tab(&id, &to, index).map_err(err)?;
+    layout(&app, &to);
+    match outcome {
+        TransferOutcome::SourceEmpty(from) => {
+            if let Some(w) = app.get_window(&from) {
+                let _ = w.close();
+            }
+        }
+        TransferOutcome::SourceKeeps(from) => layout(&app, &from),
+    }
+    if let Some(w) = app.get_window(&to) {
+        let _ = w.set_focus();
+    }
+    Ok(())
+}
+
+/// A tab dropped outside any Coldfox window: it becomes a new window there
+/// (screen position in logical px).
+#[tauri::command]
+pub async fn tab_detach(app: AppHandle, webview: Webview, id: String, x: f64, y: f64) -> CmdResult<()> {
+    let from = window_of(&webview);
+    let (count, private) = {
+        let state = app.state::<AppState>();
+        let reg = state.reg();
+        (reg.tabs(&from).len(), reg.is_private(&from))
+    };
+    if count < 2 || private {
+        return Ok(());
+    }
+    crate::windows::open_window_with(&app, false, None, Some(crate::windows::Adopt { tab: id, x, y }))
+        .map(|_| ())
+        .map_err(err)
 }
 
 /// Opens an internal page: switches to it if open, else opens a new tab.

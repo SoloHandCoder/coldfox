@@ -1,12 +1,18 @@
 mod db;
+mod defaultbrowser;
+mod downloads;
 mod history;
+mod import;
+mod launch;
 mod omnibox;
+mod passwords;
 mod privacy;
 mod session;
 mod shortcuts;
 mod state;
 mod suggest;
 mod tabs;
+mod updates;
 mod windows;
 
 use tabs::commands::*;
@@ -15,6 +21,12 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must come first: a second launch hands its links to this process and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            launch::open_urls(app, launch::urls_from_args(&args, std::path::Path::new(&cwd)));
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             state::mark_main_thread();
             let data_root = app.path().app_local_data_dir()?;
@@ -35,6 +47,15 @@ pub fn run() {
                 }
             }
             session::enable();
+            let args: Vec<String> = std::env::args().collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let urls = launch::urls_from_args(&args, &cwd);
+            if !urls.is_empty() {
+                launch::open_urls(handle, urls);
+            }
+            #[cfg(not(debug_assertions))]
+            defaultbrowser::register();
+            updates::check_in_background(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -53,6 +74,8 @@ pub fn run() {
             set_overlay,
             window_new,
             open_internal,
+            tab_adopt,
+            tab_detach,
             history_search,
             history_delete,
             history_clear,
@@ -65,6 +88,24 @@ pub fn run() {
             bookmark_rename,
             settings_get,
             settings_set,
+            passwords::password_offer_answer,
+            passwords::passwords_list,
+            passwords::password_reveal,
+            passwords::password_update,
+            passwords::password_delete,
+            downloads::downloads_list,
+            downloads::download_cancel,
+            downloads::download_open,
+            downloads::download_show,
+            downloads::downloads_clear,
+            downloads::pick_folder,
+            import::import_sources,
+            import::import_browser,
+            import::import_password_csv,
+            defaultbrowser::default_browser_status,
+            defaultbrowser::default_browser_open,
+            updates::update_check,
+            updates::update_install,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Coldfox")

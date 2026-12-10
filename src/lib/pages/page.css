@@ -108,3 +108,71 @@
   color: var(--ice-muted);
   margin: 24px 0;
 }
+
+/* Grouped rows (settings-style), shared by Passwords, Downloads and Import. */
+.page .group {
+  border-radius: 14px;
+  background: var(--snow);
+  box-shadow: 0 0 0 1px var(--edge);
+}
+.page .group > * + * {
+  border-top: 1px solid var(--edge);
+}
+.page .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 56px;
+  padding: 10px 16px;
+}
+.page .row > .text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.page .row small,
+.page .hint {
+  color: var(--ice-muted);
+  font-size: 12px;
+}
+.page .primary {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.page .primary:hover {
+  filter: brightness(1.08);
+}
+.page .primary:disabled {
+  opacity: 0.5;
+}
+.page .field {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--frost);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--ice-text);
+}
+.page .field:focus {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.page .error {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--snow);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+.page .ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

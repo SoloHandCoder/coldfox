@@ -108,19 +108,37 @@ pub fn create(app: &AppHandle, window: &str, id: &str, url: &str, popup: Option<
             let core = controller.CoreWebView2()?;
             let settings = app.state::<AppState>().db.settings().unwrap_or_default();
             harden(&core, settings.tracking_prevention);
-            crate::tabs::events::attach(&app, &controller, &core, &id);
-            match popup {
-                Some(p) => {
-                    let _ = p.args.SetNewWindow(&core);
-                    let _ = p.deferral.Complete();
-                }
-                None => {
-                    let _ = core.Navigate(&HSTRING::from(url.as_str()));
-                }
-            }
+            crate::tabs::events::attach(&app, &controller, &core, &id, !private);
             VIEWS.with(|v| v.borrow_mut().insert(id.clone(), controller));
-            if !private {
+            let core2 = core.clone();
+            let start = move || {
+                match popup {
+                    Some(p) => {
+                        let _ = p.args.SetNewWindow(&core2);
+                        let _ = p.deferral.Complete();
+                    }
+                    None => {
+                        let _ = core2.Navigate(&HSTRING::from(url.as_str()));
+                    }
+                }
+            };
+            if private {
+                // No saved passwords in private windows, so pages there get no
+                // message channel at all.
+                if let Ok(s) = core.Settings() {
+                    let _ = s.SetIsWebMessageEnabled(false);
+                }
+                start();
+            } else {
                 apply_pending_clear(&core);
+                // The password helper must be in place before the first page loads.
+                let _ = core.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(crate::passwords::PAGE_SCRIPT),
+                    &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+                        start();
+                        Ok(())
+                    })),
+                );
             }
             crate::tabs::webviews::layout(&app, &window);
             Ok(())
@@ -179,10 +197,19 @@ pub fn reapply_settings(s: &Settings) {
 }
 
 /// Positions (logical px) and shows or hides a tab's page.
-pub fn place(id: &str, rect: Option<(f64, f64, f64, f64, f64)>, visible: bool) {
+/// `parent` is the window the tab now belongs to: a tab dragged into another
+/// window takes its live page along (no reload).
+pub fn place(id: &str, parent: Option<isize>, rect: Option<(f64, f64, f64, f64, f64)>, visible: bool) {
     VIEWS.with(|v| {
         if let Some(c) = v.borrow().get(id) {
             unsafe {
+                if let Some(p) = parent {
+                    let mut now = HWND::default();
+                    let _ = c.ParentWindow(&mut now);
+                    if now.0 as isize != p {
+                        let _ = c.SetParentWindow(HWND(p as *mut _));
+                    }
+                }
                 if let Some((x, y, w, h, scale)) = rect {
                     let r = RECT {
                         left: (x * scale).round() as i32,

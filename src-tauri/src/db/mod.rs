@@ -2,13 +2,16 @@
 //! Lives in the user's app-data folder; nothing here ever leaves the PC.
 
 mod bookmarks;
+mod downloads;
 mod history;
+mod logins;
 mod migrations;
 mod session;
 mod settings;
 
 pub use bookmarks::{now_ms, Bookmark};
 pub use history::{HistoryEntry, Suggestion};
+pub use logins::Login;
 #[cfg(test)]
 pub use history::SuggestionKind;
 pub use session::SessionWindow;
@@ -36,6 +39,8 @@ impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // Deleted history, logins etc. are overwritten, not left in free pages.
+        conn.pragma_update(None, "secure_delete", "ON")?;
         Self::init(conn)
     }
 
@@ -47,6 +52,12 @@ impl Db {
     fn init(conn: Connection) -> Result<Db> {
         migrations::run(&conn)?;
         Ok(Db(Mutex::new(conn)))
+    }
+
+    /// Moves the write-ahead log into the database and empties it, so data
+    /// just deleted doesn't linger in the log file.
+    fn flush_log(&self) {
+        let _ = self.conn().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {

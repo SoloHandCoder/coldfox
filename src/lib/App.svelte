@@ -3,7 +3,12 @@
   import { listen } from "@tauri-apps/api/event";
   import "./theme.css";
   import "./pages/page.css";
-  import { api, type Bookmark, type Settings, type TabsChanged } from "./api";
+  import { api, type Bookmark, type PasswordOffer, type Settings, type TabsChanged, type UpdateInfo } from "./api";
+  import { startDownloads } from "./downloads.svelte";
+  import NoticeBar from "./components/NoticeBar.svelte";
+  import Passwords from "./pages/Passwords.svelte";
+  import Downloads from "./pages/Downloads.svelte";
+  import Import from "./pages/Import.svelte";
   import { activeTab, applyTabs, tabsState } from "./tabs.svelte";
   import { matchShortcut, type Action } from "./shortcuts";
   import TitleBar from "./components/TitleBar.svelte";
@@ -21,6 +26,8 @@
   let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
   const overlays = new Map<string, boolean>();
   let overlay = $state(false);
+  let offer: PasswordOffer | null = $state(null);
+  let update: UpdateInfo | null = $state(null);
 
   const tab = $derived(activeTab());
   const bookmarked = $derived(!!tab && bookmarks.some((b) => b.url === tab.url));
@@ -69,6 +76,7 @@
       case "forward": return t && api.tabForward(t.id);
       case "history": return api.openInternal("history");
       case "bookmarkPage": return toggleBookmark();
+      case "downloads": return api.openInternal("downloads");
     }
   }
 
@@ -95,7 +103,10 @@
       listen<{ action: Action }>("shortcut", (e) => run(e.payload.action)),
       listen<Settings>("settings:changed", (e) => (settings = e.payload)),
       listen("bookmarks:changed", loadBookmarks),
+      listen<PasswordOffer>("password:offer", (e) => (offer = e.payload)),
+      listen<UpdateInfo>("update:available", (e) => (update = e.payload)),
     ]);
+    startDownloads();
     api.tabsList().then(applyTabs);
     api.settingsGet().then((s) => (settings = s));
     loadBookmarks();
@@ -109,9 +120,11 @@
     };
   });
 
-  // Bookmarks bar appearing/disappearing moves the content area.
+  // Bars appearing/disappearing move the content area.
   $effect(() => {
     void settings?.show_bookmarks_bar;
+    void offer;
+    void update;
     queueMicrotask(reportBounds);
   });
 </script>
@@ -121,18 +134,25 @@
 <div class="app">
   <TitleBar />
   <Toolbar bind:this={toolbar} {bookmarked} onToggleBookmark={toggleBookmark} onOverlay={setOverlay} />
+  <NoticeBar {offer} {update} onDone={(which) => (which === "offer" ? (offer = null) : (update = null))} />
   {#if settings?.show_bookmarks_bar}
     <BookmarksBar {bookmarks} />
   {/if}
   <main class="content" bind:this={content}>
     {#if tab?.internal === "newtab"}
-      <NewTab />
+      <NewTab {settings} />
     {:else if tab?.internal === "history"}
       <History />
     {:else if tab?.internal === "bookmarks"}
       <Bookmarks {bookmarks} />
     {:else if tab?.internal === "settings" && settings}
       <SettingsPage {settings} />
+    {:else if tab?.internal === "passwords"}
+      <Passwords />
+    {:else if tab?.internal === "downloads"}
+      <Downloads />
+    {:else if tab?.internal === "import"}
+      <Import />
     {/if}
     {#if overlay && !tab?.internal}
       <div class="frost-veil" aria-hidden="true"></div>

@@ -42,6 +42,9 @@ pub struct Settings {
     pub live_search_suggestions: bool,
     pub show_bookmarks_bar: bool,
     pub check_for_updates: bool,
+    pub offer_passwords: bool,
+    /// The "bring your bookmarks from another browser" card was shown or dismissed.
+    pub import_offered: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +59,8 @@ impl Default for Settings {
             live_search_suggestions: false,
             show_bookmarks_bar: false,
             check_for_updates: true,
+            offer_passwords: true,
+            import_offered: false,
         }
     }
 }

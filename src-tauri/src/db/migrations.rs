@@ -19,6 +19,25 @@ CREATE TABLE bookmarks (
     position INTEGER NOT NULL
 );
 CREATE TABLE session (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
+"#, r#"
+CREATE TABLE logins (
+    id INTEGER PRIMARY KEY,
+    origin TEXT NOT NULL,
+    username TEXT NOT NULL,
+    secret BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    used_at INTEGER NOT NULL,
+    UNIQUE(origin, username)
+);
+CREATE TABLE downloads (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    path TEXT NOT NULL,
+    total INTEGER,
+    received INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    started_at INTEGER NOT NULL
+);
 "#];
 
 pub fn run(conn: &Connection) -> rusqlite::Result<()> {

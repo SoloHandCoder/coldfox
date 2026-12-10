@@ -33,7 +33,20 @@
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFQTAwM0UwRjVFMkFGMjMKUldRanIrTDE0QU9nYnZpN3d6NVVIMDc2cTZScWhzcG8wa1p1bmgrRTQ5cWhDdVA2THlkVUdmWCsK",
+      "endpoints": [
+        "https://github.com/SoloHandCoder/coldfox/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "../api";
   import { activeTab } from "../tabs.svelte";
+  import { downloads, inProgress, overallProgress } from "../downloads.svelte";
   import Icon from "./Icon.svelte";
   import Omnibox from "./Omnibox.svelte";
 
@@ -32,6 +33,9 @@
     { icon: "mask", label: "New private window", keys: "Ctrl+Shift+N", run: () => api.windowNew(true) },
     { icon: "clock", label: "History", keys: "Ctrl+H", run: () => api.openInternal("history") },
     { icon: "bookmarks", label: "Bookmarks", keys: "", run: () => api.openInternal("bookmarks") },
+    { icon: "download", label: "Downloads", keys: "Ctrl+J", run: () => api.openInternal("downloads") },
+    { icon: "key", label: "Passwords", keys: "", run: () => api.openInternal("passwords") },
+    { icon: "import", label: "Import from another browser", keys: "", run: () => api.openInternal("import") },
     { icon: "gear", label: "Settings", keys: "", run: () => api.openInternal("settings") },
   ];
 </script>
@@ -52,6 +56,24 @@
   {/if}
 
   <Omnibox bind:this={omnibox} {bookmarked} {onToggleBookmark} onOverlay={(on) => onOverlay("omnibox", on)} />
+
+  {#if downloads.items.length}
+    {@const p = overallProgress()}
+    <button
+      class="icon-btn downloads"
+      class:busy={inProgress().length > 0}
+      aria-label={inProgress().length ? `Downloads, ${inProgress().length} in progress` : "Downloads"}
+      title="Downloads"
+      onclick={() => api.openInternal("downloads")}
+    >
+      <Icon name="download" />
+      {#if inProgress().length}
+        <svg class="ring" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="14" pathLength="100" stroke-dasharray={p === null ? "25 75" : `${Math.max(3, p * 100)} 100`} class:spin={p === null} />
+        </svg>
+      {/if}
+    </button>
+  {/if}
 
   <div class="menu-wrap">
     <button class="icon-btn" aria-label="Menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
@@ -164,5 +186,35 @@
   kbd {
     font: 12px var(--font);
     color: var(--ice-muted);
+  }
+  .downloads {
+    position: relative;
+  }
+  .downloads.busy {
+    color: var(--accent);
+  }
+  .ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+    pointer-events: none;
+  }
+  .ring circle {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    transition: stroke-dasharray var(--med) var(--ease);
+  }
+  .ring circle.spin {
+    transform-origin: center;
+    animation: ring-spin 1s linear infinite;
+  }
+  @keyframes ring-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>
