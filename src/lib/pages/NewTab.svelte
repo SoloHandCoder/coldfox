@@ -29,6 +29,7 @@
 </script>
 
 <section class="newtab">
+  <img class="mark" src="/coldfox.svg" alt="" width="72" height="72" />
   <h1>Coldfox</h1>
   {#if tabsState.private}
     <p class="note">This is a private window. Your history, cookies and site data from it are deleted when you close it.</p>
@@ -59,6 +60,10 @@
     background:
       radial-gradient(1200px 500px at 50% -10%, var(--accent-soft), transparent 70%),
       var(--page-bg);
+  }
+  .mark {
+    margin-bottom: 14px;
+    filter: drop-shadow(0 10px 24px rgba(59, 130, 246, 0.35));
   }
   h1 {
     margin: 0 0 28px;
