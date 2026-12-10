@@ -7,7 +7,7 @@ mod migrations;
 mod session;
 mod settings;
 
-pub use bookmarks::Bookmark;
+pub use bookmarks::{now_ms, Bookmark};
 pub use history::{HistoryEntry, Suggestion, SuggestionKind};
 pub use session::SessionWindow;
 pub use settings::{Homepage, Settings, Theme, Tracking};

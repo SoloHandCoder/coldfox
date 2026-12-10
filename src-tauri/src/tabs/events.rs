@@ -1,0 +1,126 @@
+//! WebView2 event wiring for tab webviews: URL, title, loading, history
+//! buttons, favicon. Coldfox never fetches the favicon itself; it only keeps
+//! the URL the page declared.
+
+use crate::tabs::webviews::update_tab;
+use tauri::{AppHandle, Manager, Webview};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows::core::{Interface, BOOL, PWSTR};
+
+unsafe fn read(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_ok() { take_pwstr(p) } else { String::new() }
+}
+
+pub fn attach(app: &AppHandle, webview: &Webview, id: &str) {
+    let app = app.clone();
+    let id = id.to_string();
+    let _ = webview.with_webview(move |pw| unsafe {
+        let controller = pw.controller();
+        let Ok(core) = controller.CoreWebView2() else { return };
+        let mut token = 0i64;
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(c) = sender {
+                    let url = read(|p| c.Source(p));
+                    update_tab(&a, &t, |s| s.url = url);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_HistoryChanged(
+            &HistoryChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(c) = sender {
+                    let (mut back, mut fwd) = (BOOL(0), BOOL(0));
+                    let _ = c.CanGoBack(&mut back);
+                    let _ = c.CanGoForward(&mut fwd);
+                    update_tab(&a, &t, |s| {
+                        s.can_go_back = back.as_bool();
+                        s.can_go_forward = fwd.as_bool();
+                    });
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                update_tab(&a, &t, |s| s.loading = true);
+                Ok(())
+            })),
+            &mut token,
+        );
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |sender, _| {
+                update_tab(&a, &t, |s| s.loading = false);
+                if let Some(c) = sender {
+                    let url = read(|p| c.Source(p));
+                    let title = read(|p| c.DocumentTitle(p));
+                    crate::history::record_visit(&a, &t, &url, &title);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_DocumentTitleChanged(
+            &DocumentTitleChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(c) = sender {
+                    let title = read(|p| c.DocumentTitle(p));
+                    let url = read(|p| c.Source(p));
+                    crate::history::record_title(&a, &t, &url, &title);
+                    update_tab(&a, &t, |s| s.title = title);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+
+        if let Ok(core15) = core.cast::<ICoreWebView2_15>() {
+            let (a, t) = (app.clone(), id.clone());
+            let _ = core15.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(c) = sender.and_then(|c| c.cast::<ICoreWebView2_15>().ok()) {
+                        let icon = read(|p| c.FaviconUri(p));
+                        update_tab(&a, &t, |s| s.favicon = (!icon.is_empty()).then_some(icon));
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+
+        let (a, t) = (app.clone(), id.clone());
+        let _ = controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    crate::shortcuts::handle_accelerator(&a, &t, &args);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    });
+}
+
+/// Runs `f` against a tab's ICoreWebView2 on the main thread.
+pub fn with_core(app: &AppHandle, id: &str, f: impl FnOnce(ICoreWebView2) + Send + 'static) {
+    if let Some(w) = app.get_webview(&crate::tabs::webviews::tab_label(id)) {
+        let _ = w.with_webview(move |pw| unsafe {
+            if let Ok(core) = pw.controller().CoreWebView2() {
+                f(core);
+            }
+        });
+    }
+}

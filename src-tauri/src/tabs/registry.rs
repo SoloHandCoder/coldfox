@@ -29,6 +29,29 @@ pub struct TabState {
     pub internal: Option<InternalPage>,
 }
 
+impl InternalPage {
+    pub fn from_url(url: &str) -> Option<InternalPage> {
+        let lower = url.trim().to_ascii_lowercase();
+        let rest = lower.strip_prefix("coldfox://")?;
+        Some(match rest.trim_end_matches('/') {
+            "newtab" => InternalPage::NewTab,
+            "history" => InternalPage::History,
+            "bookmarks" => InternalPage::Bookmarks,
+            "settings" => InternalPage::Settings,
+            _ => return None,
+        })
+    }
+
+    pub fn to_url(self) -> &'static str {
+        match self {
+            InternalPage::NewTab => "coldfox://newtab",
+            InternalPage::History => "coldfox://history",
+            InternalPage::Bookmarks => "coldfox://bookmarks",
+            InternalPage::Settings => "coldfox://settings",
+        }
+    }
+}
+
 /// What a new tab should show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabTarget {
@@ -213,6 +236,17 @@ mod tests {
 
     fn urls(r: &Registry, w: &str) -> Vec<String> {
         r.tabs(w).into_iter().map(|t| t.url).collect()
+    }
+
+    #[test]
+    fn internal_page_urls_roundtrip() {
+        for p in [InternalPage::NewTab, InternalPage::History, InternalPage::Bookmarks, InternalPage::Settings] {
+            assert_eq!(InternalPage::from_url(p.to_url()), Some(p));
+        }
+        assert_eq!(InternalPage::to_url(InternalPage::NewTab), "coldfox://newtab");
+        assert_eq!(InternalPage::from_url("COLDFOX://History/"), Some(InternalPage::History));
+        assert_eq!(InternalPage::from_url("coldfox://nope"), None);
+        assert_eq!(InternalPage::from_url("https://settings"), None);
     }
 
     #[test]

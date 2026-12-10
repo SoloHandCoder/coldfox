@@ -1,11 +1,21 @@
+use crate::db::SessionWindow;
+use crate::privacy;
+use crate::state::AppState;
+use crate::tabs::commands::home_target;
+use crate::tabs::registry::{InternalPage, TabTarget};
+use crate::tabs::webviews::{layout, ui_label};
 use std::sync::atomic::{AtomicU32, Ordering};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl, WindowBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent};
 
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
 
-/// Creates a Coldfox window (frameless) holding the UI webview `ui-<window>`.
-pub fn open_window(app: &AppHandle, private: bool) -> tauri::Result<String> {
+/// Opens a Coldfox window: a frameless window holding the UI webview, with
+/// either the restored tabs of `session` or one home tab.
+pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow>) -> tauri::Result<String> {
     let label = format!("w{}", NEXT_WINDOW.fetch_add(1, Ordering::SeqCst));
+    let state = app.state::<AppState>();
+    state.reg().add_window(&label, private);
+
     let window = WindowBuilder::new(app, &label)
         .title(if private { "Coldfox — Private" } else { "Coldfox" })
         .inner_size(1280.0, 800.0)
@@ -14,10 +24,46 @@ pub fn open_window(app: &AppHandle, private: bool) -> tauri::Result<String> {
         .build()?;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let ui = WebviewBuilder::new(
-        format!("ui-{label}"),
+        ui_label(&label),
         WebviewUrl::App(format!("index.html?window={label}&private={private}").into()),
     )
+    .additional_browser_args(crate::tabs::webviews::BROWSER_ARGS)
     .auto_resize();
     window.add_child(ui, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
+
+    match session.filter(|s| !s.tabs.is_empty()) {
+        Some(s) => {
+            for (i, url) in s.tabs.iter().enumerate() {
+                let target = match InternalPage::from_url(url) {
+                    Some(p) => TabTarget::Internal(p),
+                    None => TabTarget::Url(url.clone()),
+                };
+                state.reg().create_tab(&label, target, None, i == s.active);
+            }
+        }
+        None => {
+            let home = state.db.settings().map(|s| s.homepage).unwrap_or_default();
+            state.reg().create_tab(&label, home_target(&home), None, true);
+        }
+    }
+
+    let app2 = app.clone();
+    let label2 = label.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let state = app2.state::<AppState>();
+            let last_normal = !private && state.reg().normal_window_count() == 1;
+            state.reg().remove_window(&label2);
+            state.forget_window(&label2);
+            if private {
+                privacy::remove_private_dir(privacy::private_data_dir(&state.data_root, &label2));
+            }
+            // Closing the last normal window keeps its tabs for next start.
+            if !last_normal {
+                crate::session::schedule_save(&app2);
+            }
+        }
+    });
+    layout(app, &label);
     Ok(label)
 }
