@@ -1,3 +1,4 @@
+mod tabs;
 mod db;
 mod omnibox;
 mod windows;
