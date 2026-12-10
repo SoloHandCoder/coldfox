@@ -1,0 +1,10 @@
+node_modules/
+build/
+.svelte-kit/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/.cargo/
+.superpowers/
+.vscode/
+*.log
