@@ -11,8 +11,8 @@ pub fn mark_main_thread() {
     let _ = MAIN_THREAD.set(std::thread::current().id());
 }
 
-/// Creating windows or webviews from the main thread deadlocks on Windows
-/// (Tauri waits for the event loop it is blocking), so callers check this.
+/// Tab pages (WebView2 objects) live on the main thread; creating Tauri
+/// windows there from a command deadlocks. Callers check this.
 pub fn on_main_thread() -> bool {
     MAIN_THREAD.get() == Some(&std::thread::current().id())
 }
@@ -34,6 +34,8 @@ pub struct AppState {
     bounds: Mutex<HashMap<String, Bounds>>,
     /// Windows whose UI currently covers the content area (menus, suggestions).
     overlay: Mutex<HashMap<String, bool>>,
+    /// Data folder of each private window.
+    private_dirs: Mutex<HashMap<String, PathBuf>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -48,6 +50,7 @@ impl AppState {
             reg: Mutex::default(),
             bounds: Mutex::default(),
             overlay: Mutex::default(),
+            private_dirs: Mutex::default(),
         }
     }
 
@@ -71,8 +74,27 @@ impl AppState {
         lock(&self.overlay).insert(window.to_string(), on);
     }
 
-    pub fn forget_window(&self, window: &str) {
+    pub fn private_dir(&self, window: &str) -> Option<PathBuf> {
+        lock(&self.private_dirs).get(window).cloned()
+    }
+
+    pub fn set_private_dir(&self, window: &str, dir: PathBuf) {
+        lock(&self.private_dirs).insert(window.to_string(), dir);
+    }
+
+    /// Forgets a closed window; returns its private data folder, if any.
+    pub fn forget_window(&self, window: &str) -> Option<PathBuf> {
         lock(&self.bounds).remove(window);
         lock(&self.overlay).remove(window);
+        lock(&self.private_dirs).remove(window)
+    }
+}
+
+/// Runs `f` on the main thread: now if already there, else queued.
+pub fn on_main(app: &tauri::AppHandle, f: impl FnOnce() + Send + 'static) {
+    if on_main_thread() {
+        f();
+    } else {
+        let _ = app.run_on_main_thread(f);
     }
 }

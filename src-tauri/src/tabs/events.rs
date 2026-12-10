@@ -1,9 +1,10 @@
-//! WebView2 event wiring for tab webviews: URL, title, loading, history
-//! buttons, favicon. Coldfox never fetches the favicon itself; it only keeps
-//! the URL the page declared.
+//! WebView2 event wiring for tab pages: URL, title, loading, history
+//! buttons, favicon, popups, shortcuts.
 
+use crate::state::AppState;
+use crate::tabs::registry::TabTarget;
 use crate::tabs::webviews::update_tab;
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{AppHandle, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, PWSTR};
@@ -34,12 +35,11 @@ unsafe fn read_stream(stream: &windows::Win32::System::Com::IStream) -> Option<V
     (!out.is_empty()).then_some(out)
 }
 
-pub fn attach(app: &AppHandle, webview: &Webview, id: &str) {
+/// Wires a freshly created tab page. Runs on the main thread.
+pub fn attach(app: &AppHandle, controller: &ICoreWebView2Controller, core: &ICoreWebView2, id: &str) {
     let app = app.clone();
     let id = id.to_string();
-    let _ = webview.with_webview(move |pw| unsafe {
-        let controller = pw.controller();
-        let Ok(core) = controller.CoreWebView2() else { return };
+    unsafe {
         let mut token = 0i64;
 
         let (a, t) = (app.clone(), id.clone());
@@ -145,16 +145,23 @@ pub fn attach(app: &AppHandle, webview: &Webview, id: &str) {
             })),
             &mut token,
         );
-    });
-}
 
-/// Runs `f` against a tab's ICoreWebView2 on the main thread.
-pub fn with_core(app: &AppHandle, id: &str, f: impl FnOnce(ICoreWebView2) + Send + 'static) {
-    if let Some(w) = app.get_webview(&crate::tabs::webviews::tab_label(id)) {
-        let _ = w.with_webview(move |pw| unsafe {
-            if let Ok(core) = pw.controller().CoreWebView2() {
-                f(core);
-            }
-        });
+        // window.open / target=_blank: a new tab next to this one becomes the
+        // popup window, so the opener link (e.g. "Sign in with…") survives.
+        let (a, t) = (app.clone(), id.clone());
+        let _ = core.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let url = read(|p| args.Uri(p));
+                let state = a.state::<AppState>();
+                let Some(window) = state.reg().get(&t).map(|x| x.window.clone()) else { return Ok(()) };
+                let deferral = args.GetDeferral()?;
+                let new_id = state.reg().create_tab(&window, TabTarget::Url(url.clone()), Some(&t), true);
+                crate::tabs::native::create(&a, &window, &new_id, &url, Some(crate::tabs::native::Popup { args, deferral }));
+                crate::tabs::webviews::layout(&a, &window);
+                Ok(())
+            })),
+            &mut token,
+        );
     }
 }

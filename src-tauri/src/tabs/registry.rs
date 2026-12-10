@@ -117,7 +117,8 @@ impl Registry {
                 url,
                 title,
                 favicon: None,
-                loading: internal.is_none(),
+                // Pages are created lazily: only a tab opened now starts loading.
+                loading: internal.is_none() && activate,
                 can_go_back: false,
                 can_go_forward: false,
                 internal,
@@ -238,6 +239,16 @@ mod tests {
 
     fn urls(r: &Registry, w: &str) -> Vec<String> {
         r.tabs(w).into_iter().map(|t| t.url).collect()
+    }
+
+    #[test]
+    fn background_tabs_are_not_loading() {
+        let mut r = Registry::default();
+        r.add_window("w1", false);
+        let a = r.create_tab("w1", TabTarget::Url("https://a/".into()), None, true);
+        let b = r.create_tab("w1", TabTarget::Url("https://b/".into()), None, false);
+        assert!(r.get(&a).unwrap().loading);
+        assert!(!r.get(&b).unwrap().loading, "nothing loads until the tab is opened");
     }
 
     #[test]

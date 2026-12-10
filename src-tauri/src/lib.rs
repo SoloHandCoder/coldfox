@@ -66,6 +66,12 @@ pub fn run() {
             settings_get,
             settings_set,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Coldfox");
+        .build(tauri::generate_context!())
+        .expect("error while building Coldfox")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Closing the last (private) window must still leave nothing behind.
+                privacy::finish_pending(std::time::Duration::from_secs(5));
+            }
+        });
 }

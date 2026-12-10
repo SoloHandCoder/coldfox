@@ -1,13 +1,13 @@
-//! Commands the Coldfox UI webviews call. Tab webviews cannot reach these
-//! (see capabilities/ui.json). The calling window is always taken from the
-//! calling webview, never from arguments.
+//! Commands the Coldfox UI webviews call. Tab pages are plain WebView2
+//! (tabs/native.rs) with no bridge to these at all. The calling window is
+//! always taken from the calling webview, never from arguments.
 
 use crate::db::{Bookmark, Db, HistoryEntry, Homepage, Settings, Suggestion};
 use crate::omnibox::{resolve_input, SearchEngine};
 use crate::state::{AppState, Bounds};
-use crate::tabs::events::with_core;
+use crate::tabs::native;
 use crate::tabs::registry::{CloseOutcome, InternalPage, TabState, TabTarget};
-use crate::tabs::webviews::{destroy, emit_tabs, layout};
+use crate::tabs::webviews::{emit_tabs, layout};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
 
@@ -107,7 +107,7 @@ pub fn tab_create(app: AppHandle, webview: Webview, state: State<AppState>, inpu
 #[tauri::command]
 pub fn tab_close(app: AppHandle, webview: Webview, state: State<AppState>, id: String) {
     let window = window_of(&webview);
-    destroy(&app, &id);
+    native::close(&id);
     let outcome = state.reg().close_tab(&id);
     match outcome {
         CloseOutcome::WindowEmpty => {
@@ -136,7 +136,7 @@ pub fn tab_navigate(app: AppHandle, webview: Webview, state: State<AppState>, id
     let window = window_of(&webview);
     match target_for_input(&input, &engine(&state)) {
         TabTarget::Internal(page) => {
-            destroy(&app, &id);
+            native::close(&id);
             state.reg().update(&id, |t| {
                 t.internal = Some(page);
                 t.url.clear();
@@ -147,19 +147,13 @@ pub fn tab_navigate(app: AppHandle, webview: Webview, state: State<AppState>, id
             });
         }
         TabTarget::Url(url) => {
-            let was_internal = state.reg().get(&id).is_some_and(|t| t.internal.is_some());
             state.reg().update(&id, |t| {
                 t.internal = None;
                 t.url = url.clone();
                 t.loading = true;
             });
-            if !was_internal {
-                if let Some(w) = app.get_webview(&crate::tabs::webviews::tab_label(&id)) {
-                    if let Ok(u) = url.parse() {
-                        let _ = w.navigate(u);
-                    }
-                }
-            }
+            // A page that exists navigates; one not created yet loads `url`.
+            native::navigate(&id, &url);
         }
     }
     layout(&app, &window);
@@ -167,29 +161,37 @@ pub fn tab_navigate(app: AppHandle, webview: Webview, state: State<AppState>, id
 
 #[tauri::command]
 pub fn tab_back(app: AppHandle, id: String) {
-    with_core(&app, &id, |c| unsafe {
-        let _ = c.GoBack();
+    crate::state::on_main(&app, move || {
+        native::with_core(&id, |c| unsafe {
+            let _ = c.GoBack();
+        })
     });
 }
 
 #[tauri::command]
 pub fn tab_forward(app: AppHandle, id: String) {
-    with_core(&app, &id, |c| unsafe {
-        let _ = c.GoForward();
+    crate::state::on_main(&app, move || {
+        native::with_core(&id, |c| unsafe {
+            let _ = c.GoForward();
+        })
     });
 }
 
 #[tauri::command]
 pub fn tab_reload(app: AppHandle, id: String) {
-    with_core(&app, &id, |c| unsafe {
-        let _ = c.Reload();
+    crate::state::on_main(&app, move || {
+        native::with_core(&id, |c| unsafe {
+            let _ = c.Reload();
+        })
     });
 }
 
 #[tauri::command]
 pub fn tab_stop(app: AppHandle, id: String) {
-    with_core(&app, &id, |c| unsafe {
-        let _ = c.Stop();
+    crate::state::on_main(&app, move || {
+        native::with_core(&id, |c| unsafe {
+            let _ = c.Stop();
+        })
     });
 }
 
@@ -282,10 +284,31 @@ pub fn history_delete(state: State<AppState>, id: i64) -> CmdResult<()> {
     state.db.delete_history(id).map_err(err)
 }
 
+/// Clears browsing data for `range`: Coldfox's history, plus (if asked) the
+/// normal profile's cookies & site data and cached files. Private windows
+/// keep nothing to clear.
 #[tauri::command]
-pub fn history_clear(state: State<AppState>, range: String) -> CmdResult<()> {
-    let cutoff = clear_cutoff(&range, crate::db::now_ms())?;
-    state.db.clear_history(cutoff).map_err(err)
+pub fn history_clear(app: AppHandle, state: State<AppState>, range: String, cookies: Option<bool>, cache: Option<bool>) -> CmdResult<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    let now = crate::db::now_ms();
+    let cutoff = clear_cutoff(&range, now)?;
+    state.db.clear_history(cutoff).map_err(err)?;
+    let mut kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
+    if cookies.unwrap_or(false) {
+        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0);
+    }
+    if cache.unwrap_or(false) {
+        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0);
+    }
+    if kinds.0 != 0 {
+        let (start, end) = crate::privacy::clear_time_range(cutoff, now);
+        let normal_ids: Vec<String> = {
+            let reg = state.reg();
+            reg.window_labels().into_iter().filter(|w| !reg.is_private(w)).flat_map(|w| reg.tabs(&w)).map(|t| t.id).collect()
+        };
+        crate::state::on_main(&app, move || native::clear_profile(&normal_ids, kinds, start, end));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -356,11 +379,8 @@ pub fn settings_get(state: State<AppState>) -> CmdResult<Settings> {
 pub fn settings_set(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<()> {
     validate_settings(&settings)?;
     state.db.save_settings(&settings).map_err(err)?;
-    for w in app.webviews().values() {
-        if w.label().starts_with("tab-") {
-            crate::privacy::harden(w, settings.tracking_prevention);
-        }
-    }
+    let s2 = settings.clone();
+    crate::state::on_main(&app, move || native::reapply_settings(&s2));
     let _ = app.emit("settings:changed", &settings);
     Ok(())
 }

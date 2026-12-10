@@ -122,7 +122,7 @@
       </div>
     </div>
     <div class="row">
-      <span><strong>Clear browsing history</strong><small>Choose how far back on the History page.</small></span>
+      <span><strong>Clear browsing data</strong><small>History, cached files and cookies, from the History page.</small></span>
       <button class="secondary" onclick={() => api.openInternal("history")}>Open History</button>
     </div>
     <div class="about-privacy">

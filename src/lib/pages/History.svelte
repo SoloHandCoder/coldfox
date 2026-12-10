@@ -37,8 +37,11 @@
     entries = entries.filter((e) => e.id !== id);
   }
 
+  let clearCookies = $state(false);
+  let clearCache = $state(true);
+
   async function clear(range: "hour" | "day" | "week" | "all") {
-    await api.historyClear(range);
+    await api.clearBrowsingData(range, clearCookies, clearCache);
     clearOpen = false;
     load();
   }
@@ -52,13 +55,16 @@
         <Icon name="search" size={14} />
         <input bind:value={query} oninput={load} placeholder="Search history" aria-label="Search history" />
       </label>
-      <button class="secondary" onclick={() => (clearOpen = !clearOpen)}>Clear browsing history</button>
+      <button class="secondary" onclick={() => (clearOpen = !clearOpen)}>Clear browsing data</button>
     </div>
   </header>
 
   {#if clearOpen}
     <div class="clear">
-      <span>Delete history from</span>
+      <span>History, plus</span>
+      <label class="check"><input type="checkbox" bind:checked={clearCache} /> Cached files</label>
+      <label class="check"><input type="checkbox" bind:checked={clearCookies} /> Cookies and site data (signs you out)</label>
+      <span>from</span>
       <button onclick={() => clear("hour")}>The last hour</button>
       <button onclick={() => clear("day")}>The last day</button>
       <button onclick={() => clear("week")}>The last week</button>
@@ -113,6 +119,15 @@
   }
   .clear button:hover {
     background: var(--glacier-strong);
+  }
+  .clear .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 6px;
+  }
+  .clear .check input {
+    accent-color: var(--accent);
   }
   .clear .danger {
     color: var(--danger);

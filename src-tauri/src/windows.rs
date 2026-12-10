@@ -2,6 +2,7 @@ use crate::db::SessionWindow;
 use crate::privacy;
 use crate::state::AppState;
 use crate::tabs::commands::home_target;
+use crate::tabs::native;
 use crate::tabs::registry::{InternalPage, TabTarget};
 use crate::tabs::webviews::{layout, ui_label};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,6 +16,9 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
     let label = format!("w{}", NEXT_WINDOW.fetch_add(1, Ordering::SeqCst));
     let state = app.state::<AppState>();
     state.reg().add_window(&label, private);
+    if private {
+        state.set_private_dir(&label, privacy::new_private_dir(&state.data_root));
+    }
 
     let window = WindowBuilder::new(app, &label)
         .title(if private { "Coldfox — Private" } else { "Coldfox" })
@@ -27,8 +31,13 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
         ui_label(&label),
         WebviewUrl::App(std::path::PathBuf::new()),
     )
-    .additional_browser_args(crate::tabs::webviews::BROWSER_ARGS)
     .auto_resize();
+    // Debug builds only: lets tests drive the interface over the DevTools protocol.
+    #[cfg(debug_assertions)]
+    let ui = match std::env::var("COLDFOX_UI_DEBUG_PORT") {
+        Ok(port) => ui.additional_browser_args(&format!("--remote-debugging-port={port}")),
+        Err(_) => ui,
+    };
     window.add_child(ui, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
 
     match session.filter(|s| !s.tabs.is_empty()) {
@@ -49,20 +58,28 @@ pub fn open_window(app: &AppHandle, private: bool, session: Option<SessionWindow
 
     let app2 = app.clone();
     let label2 = label.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) => {
+            let ids: Vec<String> = app2.state::<AppState>().reg().tabs(&label2).into_iter().map(|t| t.id).collect();
+            native::notify_moved(&ids);
+        }
+        WindowEvent::Destroyed => {
             let state = app2.state::<AppState>();
             let last_normal = !private && state.reg().normal_window_count() == 1;
+            for tab in state.reg().tabs(&label2) {
+                native::close(&tab.id);
+            }
             state.reg().remove_window(&label2);
-            state.forget_window(&label2);
-            if private {
-                privacy::remove_private_dir(privacy::private_data_dir(&state.data_root, &label2));
+            if let Some(dir) = state.forget_window(&label2) {
+                native::release_env(&dir);
+                privacy::remove_private_dir(dir);
             }
             // Closing the last normal window keeps its tabs for next start.
             if !last_normal {
                 crate::session::schedule_save(&app2);
             }
         }
+        _ => {}
     });
     layout(app, &label);
     Ok(label)

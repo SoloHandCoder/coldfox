@@ -57,7 +57,8 @@ export const api = {
   openInternal: (page: InternalPage) => invoke("open_internal", { page }),
   historySearch: (query: string, limit = 500) => invoke<HistoryEntry[]>("history_search", { query, limit }),
   historyDelete: (id: number) => invoke("history_delete", { id }),
-  historyClear: (range: "hour" | "day" | "week" | "all") => invoke("history_clear", { range }),
+  clearBrowsingData: (range: "hour" | "day" | "week" | "all", cookies: boolean, cache: boolean) =>
+    invoke("history_clear", { range, cookies, cache }),
   topSites: (limit = 8) => invoke<HistoryEntry[]>("top_sites", { limit }),
   omniboxSuggest: (query: string) => invoke<OmniboxSuggestions>("omnibox_suggest", { query }),
   bookmarkToggle: (url: string, title: string) => invoke<Bookmark | null>("bookmark_toggle", { url, title }),

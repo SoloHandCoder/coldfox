@@ -1,15 +1,25 @@
-//! Privacy: WebView2 hardening and throwaway data folders for private windows.
+//! Privacy: throwaway data folders for private windows. (Page hardening
+//! lives in tabs/native.rs.)
 
-use crate::db::Tracking;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-/// `<root>/private/<window>`: the WebView2 data folder for one private window.
-pub fn private_data_dir(root: &Path, window: &str) -> PathBuf {
-    root.join("private").join(window)
+/// A fresh, never-reused data folder for one private window
+/// (`<root>/private/<uuid>`), so two private windows, even from two Coldfox
+/// processes, never share cookies.
+pub fn new_private_dir(root: &Path) -> PathBuf {
+    root.join("private").join(uuid::Uuid::new_v4().to_string())
+}
+
+/// Cutoff in ms (None = all time) → WebView2's (start, end) in seconds.
+pub fn clear_time_range(since_ms: Option<i64>, now_ms: i64) -> (f64, f64) {
+    (since_ms.unwrap_or(0) as f64 / 1000.0, now_ms as f64 / 1000.0)
 }
 
 /// Deletes every private-window data folder (leftovers from crashes).
+/// Best effort: a folder that can't be removed doesn't stop the others.
 /// Returns how many were removed.
 pub fn cleanup_private_dirs(root: &Path) -> io::Result<usize> {
     let dir = root.join("private");
@@ -19,56 +29,53 @@ pub fn cleanup_private_dirs(root: &Path) -> io::Result<usize> {
         Err(e) => return Err(e),
     };
     let mut removed = 0;
-    for entry in entries {
-        let path = entry?.path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path)?;
-        } else {
-            std::fs::remove_file(&path)?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let gone = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        if gone.is_ok() {
+            removed += 1;
         }
-        removed += 1;
     }
     Ok(removed)
 }
 
+static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn try_remove(dir: &Path) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 /// Deletes one private window's data folder, retrying briefly because the
 /// WebView2 browser process may still hold files for a moment after close.
+/// `finish_pending` makes sure this completes even if Coldfox is exiting.
 pub fn remove_private_dir(dir: PathBuf) {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(dir.clone());
     std::thread::spawn(move || {
         for _ in 0..40 {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => return,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            if try_remove(&dir) {
+                break;
             }
+            std::thread::sleep(Duration::from_millis(250));
         }
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d != &dir);
     });
 }
 
-/// Applies Coldfox's privacy defaults to a live webview: no password
-/// autosave, no form autofill, and the chosen tracking-prevention level.
-pub fn harden(webview: &tauri::Webview, tracking: Tracking) {
-    let _ = webview.with_webview(move |pw| unsafe {
-        use webview2_com::Microsoft::Web::WebView2::Win32::*;
-        use windows::core::Interface;
-        let Ok(core) = pw.controller().CoreWebView2() else { return };
-        if let Ok(settings) = core.Settings().and_then(|s| s.cast::<ICoreWebView2Settings4>()) {
-            let _ = settings.SetIsPasswordAutosaveEnabled(false);
-            let _ = settings.SetIsGeneralAutofillEnabled(false);
+/// Called as Coldfox exits: waits (up to `limit`) for private folders that
+/// are still being deleted, so closing the last window leaves nothing behind.
+pub fn finish_pending(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    loop {
+        let dirs: Vec<PathBuf> = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let left: Vec<_> = dirs.into_iter().filter(|d| !try_remove(d)).collect();
+        if left.is_empty() || Instant::now() >= deadline {
+            return;
         }
-        if let Ok(profile) = core
-            .cast::<ICoreWebView2_13>()
-            .and_then(|c| c.Profile())
-            .and_then(|p| p.cast::<ICoreWebView2Profile3>())
-        {
-            let level = match tracking {
-                Tracking::Basic => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
-                Tracking::Balanced => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
-                Tracking::Strict => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
-            };
-            let _ = profile.SetPreferredTrackingPreventionLevel(level);
-        }
-    });
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +99,16 @@ mod tests {
     }
 
     #[test]
-    fn private_dir_is_under_root() {
-        assert_eq!(private_data_dir(Path::new("C:/r"), "w3"), Path::new("C:/r/private/w3"));
+    fn new_private_dirs_are_unique_and_under_private() {
+        let a = new_private_dir(Path::new("C:/r"));
+        let b = new_private_dir(Path::new("C:/r"));
+        assert_ne!(a, b);
+        assert_eq!(a.parent().unwrap(), Path::new("C:/r/private"));
+    }
+
+    #[test]
+    fn clear_range_converts_to_seconds() {
+        assert_eq!(clear_time_range(Some(5_000), 9_000), (5.0, 9.0));
+        assert_eq!(clear_time_range(None, 9_000), (0.0, 9.0));
     }
 }

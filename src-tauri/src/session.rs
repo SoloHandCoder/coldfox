@@ -30,6 +30,12 @@ pub fn snapshot(reg: &Registry) -> Vec<SessionWindow> {
         .collect()
 }
 
+/// An empty snapshot means no normal windows are open (e.g. only a private
+/// window is left). Saving it would wipe the tabs to restore next time.
+pub fn should_save(windows: &[SessionWindow]) -> bool {
+    !windows.is_empty()
+}
+
 static PENDING: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -57,13 +63,21 @@ pub fn save_now(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     let windows = snapshot(&state.reg());
-    let _ = state.db.save_session(&windows);
+    if should_save(&windows) {
+        let _ = state.db.save_session(&windows);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tabs::registry::{InternalPage, TabTarget};
+
+    #[test]
+    fn never_overwrites_with_empty_session() {
+        assert!(!should_save(&[]));
+        assert!(should_save(&[SessionWindow { tabs: vec!["https://a/".into()], active: 0 }]));
+    }
 
     #[test]
     fn snapshot_skips_private_and_keeps_order() {
